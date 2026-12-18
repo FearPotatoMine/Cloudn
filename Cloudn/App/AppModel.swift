@@ -292,10 +292,6 @@ final class AppModel {
 
     /// 打开外部传入的链接：cloudn://resolve?text=...
     func handle(url: URL) {
-        if url.isFileURL {
-            if url.pathExtension.lowercased() == "torrent" { openTorrentFile(url) }
-            return
-        }
         guard url.scheme == "cloudn", let comps = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return }
         // 点实时活动（锁屏 / 灵动岛）：直接到下载页
         if comps.host == "downloads" {
@@ -308,27 +304,11 @@ final class AppModel {
         }
     }
 
-    /// 读种子文件：元数据直接进缓存，解析页列出文件（不用再向节点要）
-    func openTorrentFile(_ url: URL) {
-        let scoped = url.startAccessingSecurityScopedResource()
-        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        do {
-            let (info, trackers) = try TorrentInfo.parse(torrentFile: try Data(contentsOf: url))
-            TorrentMetadataCache.save(info, in: downloads.engine.torrentCacheDirectory)
-            pendingTorrent = TorrentTarget(magnet: MagnetLink(infoHash: info.infoHash, displayName: info.name, trackers: trackers))
-            selectedTab = .resolve
-        } catch {
-            show("无法打开种子文件：\(error.localizedDescription)", error: true)
-        }
-    }
-
-    /// 进入后台：单文件任务剩余分片交给系统后台会话；其余任务借一段后台执行时间，到期前暂停、回到前台再继续。
     /// 只在真正进入后台时交出：下拉通知中心 / 控制中心、系统弹窗只是 inactive，交出去会白白断掉前台的多连接下载
     func scenePhaseChanged(_ phase: ScenePhase) {
         let engine = downloads.engine
         switch phase {
         case .active:
-            autoCheckForUpdates()
             endBackgroundTask()
             Notifier.resetSummary()
             let ids = suspendedIds

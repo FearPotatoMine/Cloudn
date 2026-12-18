@@ -115,7 +115,7 @@ struct NoticeSheet: View {
                     .font(.pageTitle)
                     .foregroundStyle(Color.ink)
                 VStack(alignment: .leading, spacing: 0) {
-                    NoticeRow(icon: .link, title: "能做什么", text: "粘贴网盘分享、短视频或 GitHub 链接，浏览内容并直接下载。")
+                    NoticeRow(icon: .link, title: "能做什么", text: "粘贴短视频或网页链接，解析并保存可用的视频原片。")
                     RowDivider(leading: 50)
                     NoticeRow(icon: .lock, title: "凭据在哪", text: "登录凭据只保存在本机钥匙串，只发给对应平台，不经过任何第三方服务器。")
                     RowDivider(leading: 50)

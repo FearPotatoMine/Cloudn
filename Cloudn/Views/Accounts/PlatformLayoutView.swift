@@ -46,7 +46,7 @@ struct PlatformLayoutView: View {
     @AppStorage("accounts.drivePinnedSet") private var drivePinnedSet = false
     @AppStorage("accounts.videoPinnedSet") private var videoPinnedSet = false
 
-    init(group: PlatformLayout.Group = .drives) {
+    init(group: PlatformLayout.Group = .videos) {
         _group = State(initialValue: group)
     }
 
@@ -75,15 +75,6 @@ struct PlatformLayoutView: View {
             .environment(\.editMode, .constant(.active))
             .paperList()
             .animation(.snappy, value: group)
-            .safeAreaInset(edge: .top, spacing: 0) {
-                Picker("类别", selection: $group) {
-                    ForEach(PlatformLayout.Group.allCases) { Text($0.rawValue).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 8)
-                .background(Color.paper)
-            }
             .navigationTitle("排序与显示")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

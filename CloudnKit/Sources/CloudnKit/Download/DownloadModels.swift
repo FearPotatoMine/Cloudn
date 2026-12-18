@@ -124,7 +124,7 @@ public struct DownloadRequest: Codable, Sendable, Hashable {
     public var refresh: RefreshSource?
 
     /// 直链过期后能否重新取链
-    public var canRefresh: Bool { origin != nil || refresh != nil }
+    public var canRefresh: Bool { !isCloudTransfer && (origin != nil || refresh != nil) }
 
     public init(url: String, headers: [String: String] = [:], fileName: String, folder: String = "", kind: DownloadKind = .file,
                 expectedSize: Int64 = -1, source: String = "", cleanup: CleanupToken? = nil, origin: ShareOrigin? = nil,
@@ -308,5 +308,12 @@ public struct BackgroundChunkJob: Codable, Sendable, Hashable {
               // 下标、偏移直接用于数组访问和文件定位：负数会崩溃
               index >= 0, offset >= 0 else { return nil }
         return (id, index, offset, end)
+    }
+}
+
+extension DownloadRequest {
+    public var isCloudTransfer: Bool {
+        if case .drive? = refresh { return true }
+        return origin != nil || cleanup != nil || SharePlatform.allCases.contains { $0.displayName == source }
     }
 }

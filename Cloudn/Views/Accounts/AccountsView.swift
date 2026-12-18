@@ -62,16 +62,6 @@ struct AccountsView: View {
                 VStack(alignment: .leading, spacing: 22) {
                     if app.accounts.accounts.isEmpty { loginIntro }
                     VStack(alignment: .leading, spacing: 10) {
-                        SectionLabel(title: "网盘", trailing: loggedInSummary)
-                        // 辅助字号下一行一张，网盘名与容量不被截断
-                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: typeSize.isAccessibilitySize ? 1 : 2),
-                                  spacing: 10) {
-                            ForEach(shownDrives) { driveTile($0) }
-                            moreTile(hidden: allDrives.count - shownDrives.count)
-                        }
-                        .animation(.snappy, value: shownDrives)
-                    }
-                    VStack(alignment: .leading, spacing: 10) {
                         let loggedVideos = videoKinds.filter(hasAccount).count
                         SectionLabel(title: "视频平台", trailing: loggedVideos == 0 ? "未登录" : "已登录 \(loggedVideos) 个")
                         VStack(spacing: 0) {
@@ -115,7 +105,6 @@ struct AccountsView: View {
                 if drivePinnedSet { drivePinned = (PlatformLayout.split(drivePinned) + added.filter(\.isDrive).map(\.rawValue)).joined(separator: ",") }
                 if videoPinnedSet { videoPinned = (PlatformLayout.split(videoPinned) + added.filter { !$0.isDrive }.map(\.rawValue)).joined(separator: ",") }
             }
-            .task(id: accountsKey) { await refreshStatus() }
             .navigationTitle("我的")
             .toolbar {
                 // 平台多了列表很长：设置放到右上角，不用滑到底
@@ -151,7 +140,6 @@ struct AccountsView: View {
             .sheet(item: $passwordKind, onDismiss: clearPendingAdd) { kind in
                 PasswordLoginView(kind: kind)
             }
-            .navigationDestination(item: $drivePlatform) { MyDriveView(platform: $0) }
             // 同一时刻只能展示一个 sheet：列表完全收起后再弹登录页（固定延时在慢设备上会赶在收起之前，登录页弹不出来）
             .sheet(item: $listKind, onDismiss: {
                 guard let add = addAfterList else { return }
@@ -268,7 +256,7 @@ struct AccountsView: View {
     private var loginIntro: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("不登录也能解析大部分公开链接").font(.subheadline.weight(.semibold)).foregroundStyle(Color.ink)
-            Text("登录网盘后可下载大文件、转存到自己的网盘；登录视频平台可获取更高清晰度和需要登录才能看的内容。凭据只保存在本机。")
+            Text("登录视频平台可获取更高清晰度和需要登录才能看的内容。凭据只保存在本机。")
                 .font(.footnote)
                 .foregroundStyle(Color.ink2)
                 .fixedSize(horizontal: false, vertical: true)

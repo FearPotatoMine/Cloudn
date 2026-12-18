@@ -99,6 +99,7 @@ final class DownloadStore {
     }
 
     func enqueue(_ request: DownloadRequest) {
+        guard !request.isCloudTransfer else { return }
         // 只有打开了「下载完成通知」才申请通知权限（权限弹窗也会让应用短暂进入 inactive）
         if UserDefaults.standard.bool(forKey: "notifyOnFinish") { Notifier.requestAuthorizationIfNeeded() }
         Task { await engine.enqueue(request) }
@@ -106,14 +107,7 @@ final class DownloadStore {
 
     func enqueue(link: DownloadLink, platform: SharePlatform, folder: String, origin: ShareOrigin?, group: DownloadGroup? = nil, slot: Int = 0,
                  mirrors: [DownloadLink] = [], refresh: RefreshSource? = nil) {
-        let kind: DownloadKind = link.url.contains(".m3u8") ? .hls : .file
-        enqueue(DownloadRequest(
-            url: link.url, headers: link.headers, fileName: link.fileName, folder: folder, kind: kind,
-            expectedSize: link.size, source: platform.displayName,
-            cleanup: link.cleanupToken.map { CleanupToken(platform: platform.rawValue, token: $0, slot: slot == 0 ? nil : slot) },
-            origin: origin, group: group,
-            mirrors: mirrors.isEmpty ? nil : mirrors.map { DownloadSource(url: $0.url, headers: $0.headers) },
-            refresh: refresh))
+        // 旧页面或后台回调不能再创建网盘任务。
     }
 
     func enqueue(media: VideoMedia, result: VideoParseResult, folder: String = "", group: DownloadGroup? = nil) {
@@ -175,26 +169,10 @@ final class DownloadStore {
     /// 下载完成的文件：在下载目录里，或已移到外部文件夹
     func fileURL(_ item: DownloadItem) -> URL? { engine.fileURL(for: item) ?? exportedURL?(item) }
 
-    /// 直链过期：按来源（分享链接 / 我的网盘 / 作品页）重新取链，保留已下载部分继续
+    /// 直链过期：按视频作品页重新取链，保留已下载部分继续
     func refreshLink(_ item: DownloadItem) async throws {
-        if let origin = item.request.origin {
-            guard let resolver = resolvers.resolver(for: origin.platform), let share = ShareLinkParser.parse(origin.shareURL) else {
-                throw CloudnError("该任务没有可重新解析的来源，请回到解析页重新下载")
-            }
-            let session = try await resolver.openSession(share, pwd: origin.pwd)
-            let link = try await resolver.downloadLink(session, file: origin.file)
-            background.cancel(itemId: item.id)
-            await engine.replaceLink(item.id, url: link.url, headers: link.headers)
-            return
-        }
         switch item.request.refresh {
-        case .drive(let platform, let file):
-            guard let manager = resolvers.manager(for: platform) else {
-                throw CloudnError("\(platform.displayName)暂不支持重新取链，请到「我的网盘」重新下载")
-            }
-            let link = try await manager.driveDownloadLink(file.file)
-            background.cancel(itemId: item.id)
-            await engine.replaceLink(item.id, url: link.url, headers: link.headers)
+        case .drive: throw CloudnError("已停止网盘下载")
         case .video(let pageURL, let fileName, let index):
             guard let detected = VideoLinkParser.parse(pageURL) else { throw CloudnError("作品链接无法识别，请回到解析页重新解析") }
             let result = try await videoService.parse(detected)

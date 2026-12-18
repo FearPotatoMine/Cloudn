@@ -93,11 +93,14 @@ public final class VideoParseService: Sendable {
             throw Self.attachExpandedSniffURL(error, original: link, resolved: resolved)
         }
         // 只给了一个多清晰度 m3u8 的，拆成可挑选的清晰度
-        let medias = await steps.measure("拆分清晰度") { await HLSVariants.expand(result.medias.map { $0.withSecureURLs() }) }
+        let videos = result.medias.filter { $0.kind == .video && VideoSourcePolicy.allows($0.url) }
+        let medias = await steps.measure("拆分清晰度") {
+            await HLSVariants.expand(videos.map { $0.withSecureURLs() })
+        }
         return VideoParseResult(platform: result.platform, title: result.title, author: result.author, avatar: result.avatar,
                                 cover: VideoHTTP.secureURL(result.cover), text: result.text, timestamp: result.timestamp,
-                                url: result.url, medias: medias, notice: result.notice,
-                                entries: result.entries, subtitles: result.subtitles, authorID: result.authorID,
+                                url: result.url, medias: medias.filter { VideoSourcePolicy.allows($0.url) }, notice: result.notice,
+                                entries: result.entries, subtitles: [], authorID: result.authorID,
                                 fileBase: result.fileBase)
     }
 
@@ -285,4 +288,18 @@ public struct NoCredentials: CredentialStore {
     public init() {}
     public func cookie(for kind: AccountKind) async -> String? { nil }
     public func updateCookie(_ new: String, replacing old: String, for kind: AccountKind) async {}
+}
+
+/// 排除明确标记为带水印的资源。无法据 URL 判断画面中已合成的水印。
+public enum VideoSourcePolicy {
+    public static func allows(_ raw: String) -> Bool {
+        guard let url = URLComponents(string: raw),
+              ["https", "http"].contains(url.scheme?.lowercased() ?? ""),
+              let host = url.host, !host.isEmpty,
+              !url.path.lowercased().contains("/playwm") else { return false }
+        return !(url.queryItems ?? []).contains {
+            ["watermark", "wm", "is_watermark"].contains($0.name.lowercased()) &&
+            ["1", "true", "yes"].contains($0.value?.lowercased() ?? "")
+        }
+    }
 }

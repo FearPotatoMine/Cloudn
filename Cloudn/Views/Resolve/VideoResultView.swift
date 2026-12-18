@@ -248,27 +248,8 @@ struct VideoResultView: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("播放视频")
-        .contextMenu {
-            Button { saveCover() } label: { Label { Text("下载封面") } icon: { Image(icon: .download) } }
-            Button { Clipboard.copy(result.cover); app.show("已复制封面地址") } label: {
-                Label { Text("复制封面地址") } icon: { Image(icon: .link) }
-            }
-        }
     }
 
-    /// 封面作为一条下载加入列表（完成后可在下载页存到相册）
-    private func saveCover() {
-        let ext = URL(string: result.cover).map { $0.pathExtension.lowercased() } ?? ""
-        let name = FileNames.base(result.title, fallback: result.platform.displayName) + "_cover."
-            + (["jpg", "jpeg", "png", "webp", "heic", "avif", "gif"].contains(ext) ? ext : "jpg")
-        if let item = app.downloads.items.last(where: { $0.request.url == result.cover }), item.status != .failed {
-            app.show("封面已在下载列表中")
-            return
-        }
-        app.downloads.enqueue(DownloadRequest(url: result.cover, headers: videos.first?.headers ?? [:], fileName: name,
-                                              kind: .file, source: result.platform.displayName))
-        app.show("封面已加入下载")
-    }
 
     // MARK: 视频
 

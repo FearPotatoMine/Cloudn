@@ -44,7 +44,7 @@ final class ShareViewController: UIViewController {
     private func handle() async {
         let text = await sharedText()
         guard !text.isEmpty else {
-            show(title: "没有识别到链接", detail: "这条分享里没有可解析的链接或口令。", canRetry: false)
+            show(title: "没有识别到链接", detail: "这条分享里没有可解析的视频链接。", canRetry: false)
             return
         }
         var comps = URLComponents()

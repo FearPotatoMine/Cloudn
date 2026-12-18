@@ -84,6 +84,7 @@ public actor DownloadEngine {
             let restored = saved.map { item in
                 var copy = item
                 if (copy.status == .running && !copy.backgrounded) || copy.status == .merging { copy.status = .paused }
+                if copy.request.isCloudTransfer && copy.status != .completed { copy.status = .paused }
                 if copy.status != .running { copy.backgrounded = false }
                 return copy
             }
@@ -224,7 +225,7 @@ public actor DownloadEngine {
         suspended = false
         var touched = false
         for id in ids {
-            guard let i = index(id), items[i].status == .paused || items[i].status == .failed else { continue }
+            guard let i = index(id), !items[i].request.isCloudTransfer, items[i].status == .paused || items[i].status == .failed else { continue }
             handOffBlocked.remove(id)
             items[i].status = .queued
             items[i].errorMessage = nil
@@ -361,14 +362,19 @@ public actor DownloadEngine {
         for item in items.reversed() where item.status == .queued {
             guard running < limit else { break }
             start(item.id)
-            running += 1
+            if !item.request.isCloudTransfer { running += 1 }
         }
         ensureTicker()
     }
 
     private func start(_ id: UUID) {
         guard let i = index(id) else { return }
-        Log.info("开始下载：\(items[i].request.fileName)（\(items[i].request.source)）\(items[i].request.url)")
+        if items[i].request.isCloudTransfer {
+            items[i].status = .paused
+            changed()
+            return
+        }
+        Log.info("开始下载：\(items[i].request.fileName)")
         items[i].status = .running
         let item = items[i]
         // 每一轮用新的进度盒：上一轮被取消的连接可能还有回调在途，不能和这一轮记到同一个盒子里
@@ -756,7 +762,7 @@ public actor DownloadEngine {
     private func handOffQueued() {
         guard backgroundMode, let submit = backgroundSubmitter else { return }
         let candidates = items.reversed().filter { item in
-            guard item.status == .queued, case .file = item.request.kind else { return false }
+            guard !item.request.isCloudTransfer, item.status == .queued, case .file = item.request.kind else { return false }
             return !handingOff.contains(item.id) && !handOffBlocked.contains(item.id)
         }
         guard !candidates.isEmpty else { return }

@@ -496,6 +496,7 @@ final class SnifferBrowser: NSObject, WKNavigationDelegate, WKScriptMessageHandl
         seen.insert(url)
         let media = SniffedMedia(url: url, kind: SniffedMedia.classify(url), page: page.isEmpty ? currentURL : page,
                                  title: title.isEmpty ? self.title : title)
+        guard media.kind != .audio, VideoSourcePolicy.allows(url) else { return }
         medias.append(media)
         probeQueue.append(media)
         pumpProbes()

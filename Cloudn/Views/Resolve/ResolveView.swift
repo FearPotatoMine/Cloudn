@@ -8,9 +8,6 @@ import UniformTypeIdentifiers
 struct ResolveView: View {
     @Environment(AppModel.self) private var app
     @State private var input = ""
-    @State private var pwd = ""
-    @State private var editingPwd = false
-    @FocusState private var pwdFocused: Bool
     @State private var confirmClearHistory = false
     @State private var working = false
     @State private var workTask: Task<Void, Never>?
@@ -20,11 +17,7 @@ struct ResolveView: View {
     @State private var collectProgress: CollectionProgress?
     @State private var collectSnapshot: CollectionProgress.Snapshot?
     @State private var collectStopping = false
-    @State private var shareModel: ShareBrowserModel?
     @State private var videoResult: VideoParseResult?
-    @State private var githubLink: GitHubLink?
-    @State private var torrentTarget: TorrentTarget?
-    @State private var importingTorrent = false
     @State private var showBookmarks = false
     /// 在收藏面板里点的那一条：面板收起后再打开，免得结果页 / 批量进度页在面板退场途中弹出而被系统丢掉
     @State private var bookmarkToOpen: String?
@@ -56,13 +49,7 @@ struct ResolveView: View {
     /// 输入识别（几十条正则）：body 里十几处要用，同一段输入只算一次
     private var detection: InputDetection { Self.detection(for: input) }
     private var detected: DetectedInput? { detection.detected }
-    private var isXunleiKouling: Bool { detection.xunlei }
-    private var isQuarkKouling: Bool { detection.quark }
-    /// 识别不出链接、但像中文口令（迅雷，或要经第三方解析的夸克 / UC）
-    private var isKouling: Bool { isXunleiKouling || isQuarkKouling }
-    /// 夸克 / UC 口令要发给第三方服务解析：没开总是允许时先问
-    @State private var askingKoulingConsent = false
-    private var canSubmit: Bool { detected != nil || isKouling }
+    private var canSubmit: Bool { detected != nil }
     /// 一次粘贴了多个视频链接：批量解析下载（只有识别成视频时才找）
     private var batchLinks: [String] { detection.batchLinks }
 
@@ -75,7 +62,7 @@ struct ResolveView: View {
         return value
     }
 
-    /// 文本里所有能识别的视频 / 图集链接（按作品去重：同一作品的不同写法只留第一个，保持顺序）
+    /// 文本里所有能识别的视频链接（按作品去重：同一作品的不同写法只留第一个，保持顺序）
     static func videoLinks(in text: String) -> [String] {
         guard text.count < 200_000, let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) else { return [] }
         let urls = detector.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap { match -> String? in
@@ -123,38 +110,9 @@ struct ResolveView: View {
             // 输入框浮在底部：提示出现在它上方
             .liftsToast()
             .navigationTitle("解析")
-            .navigationDestination(item: $shareModel) { ShareBrowserView(model: $0) }
-            // 离开分享页（返回或换了一个分享）：清掉预览 / 复制直链留下的临时转存
-            .onChange(of: shareModel) { old, new in
-                if let old, old != new { old.releaseAllTemporary() }
-            }
             .navigationDestination(item: $videoResult) { VideoResultView(result: $0) }
-            .navigationDestination(item: $githubLink) { link in
-                switch link {
-                case .account(let owner): GitHubAccountView(owner: owner)
-                case .repository(let owner, let repo, let sub): GitHubRepoView(owner: owner, repo: repo, subPath: sub)
-                case .file: EmptyView()
-                }
-            }
-            .navigationDestination(item: $torrentTarget) { TorrentView(target: $0) }
-            .documentPicker(isPresented: $importingTorrent, types: [.torrent, .data]) { urls in
-                if let url = urls.first {
-                    app.openTorrentFile(url)
-                    try? FileManager.default.removeItem(at: url)
-                }
-            }
             .fullScreenCover(item: $sniffTarget) { SnifferView(url: $0.url) }
             .sheet(item: $batchJob) { BatchView(job: $0) }
-            .alert("使用第三方服务解析口令？", isPresented: $askingKoulingConsent) {
-                Button("取消", role: .cancel) {}
-                Button("仅这一次") { resolveKouling(consented: true) }
-                Button("总是允许") {
-                    app.settings.allowCommandService = true
-                    resolveKouling(consented: true)
-                }
-            } message: {
-                Text("夸克 / UC 口令需发给第三方「\(QuarkKouling.serviceName)」服务换取分享 ID，只发送口令文字，不含账号信息。可在「设置 › 解析」中更改。")
-            }
             .alert(sniffOffer?.message ?? "", isPresented: Binding(get: { sniffOffer != nil }, set: { if !$0 { sniffOffer = nil } })) {
                 // 需要登录时「去登录」排第一，嗅探是备选；其他失败首选嗅探，另给「重试」
                 if let kind = sniffOffer?.loginKind {
@@ -197,7 +155,6 @@ struct ResolveView: View {
         .sensoryFeedback(.success, trigger: videoResult?.id) { _, new in new != nil }
         .onAppear(perform: consumePending)
         .onChange(of: app.pendingInput) { _, _ in consumePending() }
-        .onChange(of: app.pendingTorrent) { _, _ in consumePending() }
         .task { await checkClipboard() }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
             Task { await checkClipboard() }
@@ -212,7 +169,7 @@ struct ResolveView: View {
         case .github: return "g"
         case .direct: return "d"
         case .magnet: return "m"
-        case nil: return isKouling ? "k" : ""
+        case nil: return ""
         }
     }
 
@@ -227,7 +184,7 @@ struct ResolveView: View {
                 IconView(.link, size: 18)
                     .foregroundStyle(Color.ink3)
                     .frame(height: 34)
-                TextField("粘贴链接或口令", text: $input, axis: .vertical)
+                TextField("粘贴短视频或网页链接", text: $input, axis: .vertical)
                     .lineLimit(1...4)
                     .font(.body)
                     .padding(.vertical, 6)
@@ -239,8 +196,6 @@ struct ResolveView: View {
                         if handleReturnKey(old: old, new: new) { return }
                         // 认出要用隐藏浏览器的链接：趁用户点「解析」前先把网页进程拉起来（已在解析时不用）
                         if !working, case .video(let link) = detected, HeadlessWebExtractor.needsWebPage(link) { HeadlessWebExtractor.prewarm() }
-                        // 只有链接本身变了才清掉手改的提取码
-                        if old.filter({ $0 != "\n" }) != new.filter({ $0 != "\n" }) { pwd = "" }
                     }
                 trailingControl
             }
@@ -282,7 +237,6 @@ struct ResolveView: View {
             }
             Menu {
                 Button { showBookmarks = true } label: { Label { Text("从收藏打开") } icon: { Image(icon: .star) } }
-                Button { importingTorrent = true } label: { Label { Text("打开种子文件") } icon: { Image(icon: .magnet) } }
                 Button { focused = true } label: { Label { Text("手动输入") } icon: { Image(icon: .pencil) } }
             } label: {
                 IconView(.plus, size: 18)
@@ -329,12 +283,10 @@ struct ResolveView: View {
     }
 
     private var submitLabel: String {
-        if case .direct = detected { return "加入下载" }
-        if case .github(.file) = detected { return "加入下载" }
         return "开始解析"
     }
 
-    /// 识别结果：平台 + 说明；网盘分享可就地改提取码
+    /// 视频平台与解析进度
     @ViewBuilder
     private var detectionRow: some View {
         if working, let snapshot = collectSnapshot, snapshot.fetched > 0 {
@@ -388,47 +340,8 @@ struct ResolveView: View {
             }
             Text(working ? detectionText + " · 正在解析…" : detectionText).font(.footnote).foregroundStyle(Color.ink2).lineLimit(1)
             Spacer(minLength: 0)
-            if case .share(let share) = detected {
-                pwdToken(recognized: share.pwd)
-            }
         }
         .padding(.trailing, 8)
-    }
-
-    private func pwdToken(recognized: String?) -> some View {
-        let value = pwd.isEmpty ? (recognized ?? "") : pwd
-        return Group {
-            if editingPwd {
-                TextField("提取码", text: $pwd)
-                    .font(.mono)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .frame(width: 90)
-                    .focused($pwdFocused)
-                    .submitLabel(.done)
-                    .onSubmit { editingPwd = false }
-                    // 点了「加提取码」就直接进入输入，不用再点一次
-                    .onAppear { pwdFocused = true }
-            } else {
-                Button { pwd = value; editingPwd = true } label: {
-                    if value.isEmpty {
-                        Text("加提取码").font(.caption).foregroundStyle(Color.ink2)
-                    } else {
-                        // 带上「提取码」三个字，不然像一个随手贴的标签
-                        HStack(spacing: 4) {
-                            Text("提取码").font(.caption).foregroundStyle(Color.ink2)
-                            Text(value).font(.mono).foregroundStyle(Color.clayInk)
-                        }
-                    }
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(value.isEmpty ? "添加提取码" : "提取码 \(value)，点按修改")
-            }
-        }
-        .padding(.horizontal, 8)
-        .frame(height: 26)
-        .background(value.isEmpty && !editingPwd ? Color.fillMuted : Color.claySoft, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-        .expandedHitArea(9)
     }
 
     private var detectedMark: PlatformMark? {
@@ -437,7 +350,7 @@ struct ResolveView: View {
         case .video(let v): return .video(v.platform)
         case .github: return .github
         case .magnet: return .magnet
-        case .direct, nil: return isKouling ? .share(isXunleiKouling && !QuarkKouling.mentionsQuarkOrUC(input) ? .xunlei : .quark) : nil
+        case .direct, nil: return nil
         }
     }
 
@@ -451,12 +364,10 @@ struct ResolveView: View {
         case .github(.file): return "GitHub 文件 · 直接下载"
         case .github(.account(let owner)): return "GitHub · \(owner) 的仓库"
         case .github: return "GitHub 仓库"
-        case .direct: return "链接 · 直接下载或网页嗅探"
+        case .direct: return "网页视频 · 打开网页解析"
         case .magnet(let m): return m.displayName.isEmpty ? "磁力链接" : "磁力链接 · " + m.displayName
         case nil:
-            guard isKouling else { return "没有识别到链接" }
-            if QuarkKouling.mentionsQuarkOrUC(input) || !isXunleiKouling { return "夸克 / UC 口令" }
-            return isQuarkKouling ? "迅雷 / 夸克口令" : "迅雷口令"
+            return "仅支持短视频或网页视频链接"
         }
     }
 
@@ -471,7 +382,7 @@ struct ResolveView: View {
     private var firstRunCard: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("粘贴一个链接").font(.cardTitle).foregroundStyle(Color.ink)
-            Text("网盘分享、短视频、网页视频、GitHub 或磁力链接都可以。复制后点下方的「粘贴」，Cloudn 会自动识别并解析。")
+            Text("粘贴短视频或网页链接，优先提取无水印视频源。网页内嵌的水印会保留。")
                 .font(.subheadline)
                 .foregroundStyle(Color.ink2)
                 .fixedSize(horizontal: false, vertical: true)
@@ -636,7 +547,7 @@ struct ResolveView: View {
             VStack(spacing: 0) {
                 let items = Array(app.bookmarks.history.prefix(10))
                 ForEach(Array(items.enumerated()), id: \.element.id) { index, h in
-                    HistoryRow(item: h, progress: downloadProgress(for: h.text)) { open(text: h.text) }
+                    HistoryRow(item: h, progress: nil) { open(text: h.text) }
                         .contextMenu {
                             Button { Clipboard.copy(h.text) } label: { Label { Text("复制链接") } icon: { Image(icon: .link) } }
                             Button {
@@ -681,24 +592,6 @@ struct ResolveView: View {
         return mark
     }
 
-    /// 某条记录对应分享的下载情况：(已完成, 总数)。读的是只在数量变化时更新的汇总，不随进度重绘
-    private func downloadProgress(for text: String) -> (done: Int, total: Int)? {
-        guard let share = Self.share(for: text),
-              let key = app.downloads.shareKey(platform: share.platform, shareURL: share.url),
-              let p = app.downloads.shareProgress[key] else { return nil }
-        return (p.done, p.total)
-    }
-
-    /// 最近记录对应的分享链接：同样按文本缓存，输入框每敲一个字整页重绘时不再逐条跑正则
-    @MainActor private static var shareCache: [String: ParsedShare?] = [:]
-
-    @MainActor private static func share(for text: String) -> ParsedShare? {
-        if let hit = shareCache[text] { return hit }
-        let share = ShareLinkParser.parse(text)
-        if shareCache.count > 500 { shareCache.removeAll() }
-        shareCache[text] = share
-        return share
-    }
 
     private func glyphRows(_ marks: [PlatformMark], prefix: String) -> some View {
         ForEach(Array(stride(from: 0, to: marks.count, by: 10)), id: \.self) { start in
@@ -712,26 +605,19 @@ struct ResolveView: View {
     /// 支持的平台：一排图标，不写长段文字
     private var supportFooter: some View {
         VStack(alignment: .leading, spacing: 10) {
-            // 网盘一组、视频平台一组，都按每行 10 个排：各行列对齐，窄屏也不溢出
-            glyphRows(SharePlatform.allCases.map(PlatformMark.share), prefix: "s")
-            glyphRows(VideoPlatform.allCases.map(PlatformMark.video) + [.github], prefix: "v")
-            Text("以及任意 http(s) 下载直链与 m3u8").font(.caption)
+            glyphRows(VideoPlatform.allCases.map(PlatformMark.video), prefix: "v")
+            Text("也支持网页视频解析").font(.caption)
         }
         .foregroundStyle(Color.ink3)
         .padding(.horizontal, 4)
         .padding(.top, 6)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("支持 \(SharePlatform.allCases.count) 个网盘、\(VideoPlatform.allCases.count) 个视频平台、GitHub 与下载直链")
+        .accessibilityLabel("支持短视频与网页视频解析")
     }
 
     // MARK: 动作
 
     private func consumePending() {
-        if let t = app.pendingTorrent {
-            app.pendingTorrent = nil
-            torrentTarget = t
-            return
-        }
         guard let text = app.pendingInput else { return }
         app.pendingInput = nil
         // 分享扩展会顺手把链接放进剪贴板：已经打开了，就别再提示「剪贴板里有一个链接」
@@ -741,7 +627,6 @@ struct ResolveView: View {
 
     private func open(text: String) {
         input = text
-        pwd = ""
         submit()
     }
 
@@ -764,9 +649,8 @@ struct ResolveView: View {
 
     private func submit() {
         focused = false
-        editingPwd = false
         guard let detected else {
-            if isKouling { resolveKouling() }
+            app.show("仅支持短视频或网页视频链接", error: true)
             return
         }
         // 新的一次解析顶掉还没完成的上一次：免得旧结果晚到，又推出一页
@@ -778,16 +662,7 @@ struct ResolveView: View {
             return
         }
         switch detected {
-        case .share(let share):
-            guard share.platform.isResolvable else {
-                app.show("暂不支持解析\(share.platform.displayName)", error: true)
-                return
-            }
-            let effectivePwd = pwd.isEmpty ? share.pwd : pwd
-            // 收藏/历史里保存的文本要带上手填的提取码，下次点开能直接解析
-            var source = trimmed
-            if let p = effectivePwd, !p.isEmpty, ShareLinkParser.parse(source)?.pwd != p { source += " 提取码：\(p)" }
-            shareModel = ShareBrowserModel(app: app, share: share, pwd: effectivePwd, sourceText: source)
+        case .share, .github, .magnet: return
         case .video(let link):
             let text = input
             let progress = CollectionProgress()
@@ -829,28 +704,8 @@ struct ResolveView: View {
                                             loginKind: loginSuggestion(for: link.platform, message: message))
                 }
             }
-        case .github(let link):
-            if case .file(let url, let name) = link {
-                app.downloadGitHubFile(url: url, name: name)
-                input = ""
-            } else {
-                app.bookmarks.record(title: trimmed, text: input, source: "GitHub")
-                githubLink = link
-            }
-        case .magnet(let magnet):
-            torrentTarget = TorrentTarget(magnet: magnet)
         case .direct(let url):
-            if Self.mayBeWebPage(url) {
-                run {
-                    if try await Self.isWebPage(url) {
-                        sniffTarget = SniffTarget(url: url)
-                    } else {
-                        enqueueDirect(url)
-                    }
-                }
-            } else {
-                enqueueDirect(url)
-            }
+            sniffTarget = SniffTarget(url: url)
         }
     }
 
@@ -868,33 +723,6 @@ struct ResolveView: View {
         // 什么都没解析到的结果按失败处理，不缓存
         if !result.medias.isEmpty || !result.entries.isEmpty { ParseCache.shared.store(result, for: key) }
         return result
-    }
-
-    /// 地址没有文件扩展名，或扩展名是网页类（html / php …），可能是网页而不是文件
-    private static func mayBeWebPage(_ url: String) -> Bool {
-        guard let u = URL(string: url) else { return false }
-        let ext = u.pathExtension.lowercased()
-        return ext.isEmpty || ["html", "htm", "shtml", "php", "asp", "aspx", "jsp", "do", "action"].contains(ext)
-    }
-
-    /// 取开头一小段看是不是 HTML
-    private static func isWebPage(_ url: String) async throws -> Bool {
-        let head = try await HTTPClient.fetchPrefix(url, headers: [("User-Agent", VideoHTTP.uaIPhone)], limit: 2048)
-        let text = String(decoding: head.data, as: UTF8.self).lowercased()
-        return text.contains("<html") || text.contains("<!doctype html") || text.contains("<head")
-    }
-
-    private func enqueueDirect(_ url: String) {
-        let name = URL(string: url).map { u -> String in
-            let last = u.lastPathComponent.removingPercentEncoding ?? u.lastPathComponent
-            return last.isEmpty || last == "/" ? (u.host ?? "download") : last
-        } ?? "download"
-        let kind: DownloadKind = url.lowercased().contains(".m3u8") ? .hls : .file
-        app.downloads.enqueue(DownloadRequest(url: url, headers: ["User-Agent": VideoHTTP.uaChrome],
-                                              fileName: kind == .hls ? (name as NSString).deletingPathExtension + ".mp4" : name,
-                                              kind: kind, source: "直链"))
-        app.show("已加入下载")
-        input = ""
     }
 
     /// 后台执行一次解析；发送键变成可取消的进度环
@@ -921,40 +749,6 @@ struct ResolveView: View {
         }
     }
 
-    /// 中文口令：带夸克 / UC 标记的直接按夸克口令解析；否则先问迅雷，迅雷没有对应分享再按夸克 / UC 口令解析。
-    /// 夸克 / UC 口令只能经第三方「星海」服务换取分享 ID（只发口令文字），没开「总是允许」时先征得同意
-    private func resolveKouling(consented: Bool = false) {
-        let text = input
-        let quarkFirst = QuarkKouling.mentionsQuarkOrUC(text)
-        let tryXunlei = !quarkFirst && XunleiKouling.looksLikeKouling(text)
-        let canQuark = QuarkKouling.extract(text) != nil
-        let allowed = app.settings.allowCommandService || consented
-        run {
-            var lastError: Error?
-            if tryXunlei {
-                do {
-                    let url = try await XunleiKouling.resolve(text)
-                    try Task.checkCancellation()
-                    guard let share = ShareLinkParser.parse(url) else { throw CloudnError("口令对应的链接无法识别") }
-                    shareModel = ShareBrowserModel(app: app, share: share, pwd: share.pwd, sourceText: url)
-                    return
-                } catch is CancellationError {
-                    throw CancellationError()
-                } catch {
-                    lastError = error
-                }
-            }
-            guard canQuark else { throw lastError ?? CloudnError("无法识别该口令") }
-            guard allowed else {
-                askingKoulingConsent = true
-                return
-            }
-            let url = try await QuarkKouling.resolve(text)
-            try Task.checkCancellation()
-            guard let share = ShareLinkParser.parse(url) else { throw CloudnError("口令对应的链接无法识别") }
-            shareModel = ShareBrowserModel(app: app, share: share, pwd: share.pwd, sourceText: url)
-        }
-    }
 }
 
 /// 最近记录的一行：平台图标、标题、来源、下载情况
@@ -1060,17 +854,16 @@ private struct BatchJobRow: View {
 /// 一段输入的识别结果
 private struct InputDetection {
     let detected: DetectedInput?
-    /// 识别不出链接时：像迅雷口令 / 能取出夸克（UC）口令
-    let xunlei: Bool
-    let quark: Bool
     /// 识别成视频时，文本里所有视频链接（去重）
     let batchLinks: [String]
 
     @MainActor init(_ text: String) {
-        let detected = DetectedInput.detect(text)
-        self.detected = detected
-        xunlei = detected == nil && XunleiKouling.looksLikeKouling(text)
-        quark = detected == nil && QuarkKouling.extract(text) != nil
+        switch DetectedInput.detect(text) {
+        case .video(let link): detected = .video(link)
+        case .direct(let url):
+            detected = VideoSourcePolicy.allows(url) ? .direct(url) : nil
+        default: detected = nil
+        }
         if case .video = detected { batchLinks = ResolveView.videoLinks(in: text) } else { batchLinks = [] }
     }
 }

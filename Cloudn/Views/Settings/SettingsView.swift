@@ -38,26 +38,11 @@ struct SettingsView: View {
 
                     Section {
                         Toggle("回到应用时提示剪贴板链接", isOn: $settings.clipboardHint)
-                        Toggle("夸克免转存下载", isOn: $settings.directFirst)
-                        Toggle("多账号下载", isOn: $settings.multiAccountDownload)
-                        if settings.multiAccountDownload {
-                            Toggle("单文件多源分片（实验性）", isOn: $settings.multiSourceDownload)
-                        }
-                        Toggle("夸克 / UC 中文口令解析", isOn: $settings.allowCommandService)
                         Toggle("抖音按「昵称_抖音号_发布时间」命名", isOn: $settings.authorStyledNames)
                     } header: {
                         Text("解析")
-                    } footer: {
-                        Text("夸克免转存：先直接取链，失败再临时转存；关闭则总是先转存，下载后自动删除。多账号下载：同一网盘登录多个账号时，批量下载按文件轮换账号；多源分片会让大文件同时用各账号的直链下载。夸克 / UC 口令需发给第三方「\(QuarkKouling.serviceName)」换取分享 ID（只发口令文字），关闭后每次使用前询问。")
                     }
 
-                    Section {
-                        Toggle("附加公共 Tracker", isOn: $settings.useExtraTrackers)
-                    } header: {
-                        Text("磁力 / BT")
-                    } footer: {
-                        Text("磁力链接自带的 Tracker 常已失效，附加公共 Tracker 能更快找到节点。BT 只下载不上传，切到后台约半分钟后暂停。")
-                    }
 
                     Section {
                         LabeledContent("完成后保存到", value: app.settings.exportFolder?.lastPathComponent ?? "应用下载目录")
@@ -88,40 +73,6 @@ struct SettingsView: View {
                     }
 
                     Section {
-                        Button {
-                            checkUpdate()
-                        } label: {
-                            HStack {
-                                Text("检查更新")
-                                Spacer()
-                                if checking { Spinner(size: 18) } else { Text("当前 \(AppModel.currentVersion)").font(.figures).foregroundStyle(Color.ink2) }
-                            }
-                        }
-                        .disabled(checking)
-                        Toggle("自动检查更新", isOn: $settings.autoCheckUpdates)
-                        Toggle("接受预发布版更新", isOn: $settings.acceptPrerelease)
-                        Menu {
-                            Button("添加到 SideStore") { addSideloadSource(scheme: "sidestore://source?url=", name: "SideStore") }
-                            Button("添加到 AltStore") { addSideloadSource(scheme: "altstore://source?url=", name: "AltStore") }
-                            Button("复制软件源地址") {
-                                Clipboard.copy(sourceURLString())
-                                app.show("已复制软件源地址")
-                            }
-                        } label: {
-                            HStack {
-                                Text("添加侧载软件源").foregroundStyle(Color.ink)
-                                Spacer()
-                                IconView(.chevronRight, size: 13).foregroundStyle(Color.ink3)
-                            }
-                        }
-                    } header: {
-                        Text("更新")
-                    } footer: {
-                        Text("从 GitHub Releases（\(UpdateChecker.repository)）检查，每天最多自动检查一次；也可将软件源添加到 SideStore / AltStore 自动接收更新。")
-                    }
-
-                    Section {
-                        NavigationLink("GitHub Token 与下载镜像") { GitHubSettingsView() }
                         NavigationLink {
                             NetworkProxyView()
                         } label: {
@@ -131,9 +82,7 @@ struct SettingsView: View {
                             }
                         }
                     } header: {
-                        Text("网络与 GitHub")
-                    } footer: {
-                        Text("GitHub 访问慢时可选下载镜像，或设置网络代理。")
+                        Text("网络")
                     }
 
                     Section("诊断") {
@@ -412,7 +361,7 @@ struct AboutView: View {
                         .overlay { RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Color.hairline, lineWidth: 1) }
                     Text("Cloudn").font(.pageTitle).foregroundStyle(Color.ink)
                     Text("版本 \(version)").font(.figures).foregroundStyle(Color.ink3)
-                    Text("粘贴分享链接，浏览并高速下载网盘文件与短视频。")
+                    Text("解析短视频与网页视频，保存可用的视频原片。")
                         .font(.subheadline)
                         .multilineTextAlignment(.center)
                         .foregroundStyle(Color.ink2)
@@ -423,7 +372,6 @@ struct AboutView: View {
             }
             Group {
                 Section("能力") {
-                    LabeledContent("网盘", value: SharePlatform.allCases.filter(\.isResolvable).map(\.displayName).joined(separator: "、"))
                     LabeledContent("视频", value: VideoPlatform.allCases.map(\.displayName).joined(separator: "、"))
                     LabeledContent("下载", value: "多连接分片 · 断点续传 · m3u8 · 音视频合轨")
                 }
